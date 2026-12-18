@@ -234,6 +234,7 @@ async function viewAdmin() {
   const data = await api("/api/admin/events");
   app.innerHTML = `
     <div class="admin-banner">Admin mode: you can see every event.</div>
+    ${adminTabs("events")}
     <div class="card">
       <h2>All events (${data.events.length})</h2>
       <p class="muted small">${data.userCount} registered account${data.userCount === 1 ? "" : "s"}.</p>
@@ -256,6 +257,79 @@ async function viewAdmin() {
           : `<p class="muted">No events yet.</p>`
       }
     </div>`;
+}
+
+function adminTabs(active) {
+  return `<div class="tabs">
+    <a href="#/" class="${active === "events" ? "active" : ""}">Events</a>
+    <a href="#/admin/users" class="${active === "users" ? "active" : ""}">Users</a>
+  </div>`;
+}
+
+function randomPassword() {
+  const chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return [...bytes].map((b) => chars[b % chars.length]).join("");
+}
+
+async function viewAdminUsers() {
+  setTheme("christmas");
+  if (!adminMode()) return go("#/");
+  const { users } = await api("/api/admin/users");
+  app.innerHTML = `
+    <div class="admin-banner">Admin mode: you can see every account.</div>
+    ${adminTabs("users")}
+    <div class="card">
+      <h2>Users (${users.length})</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Email</th><th>Organizes</th><th>Joined</th><th>Drawn</th><th>Created</th><th></th></tr></thead>
+        <tbody>${users
+          .map(
+            (u) => `<tr data-uid="${u.id}">
+          <td>${esc(u.email)}${u.isAdmin ? ` <span class="pill ok">admin</span>` : ""}</td>
+          <td>${u.ownedCount}</td><td>${u.joinedCount}</td><td>${u.drawnCount}</td>
+          <td class="small">${esc(u.createdAt?.slice(0, 10))}</td>
+          <td><button class="secondary small-btn" data-reset="${u.id}">Set password</button></td>
+        </tr>`,
+          )
+          .join("")}</tbody>
+      </table></div>
+      <p class="muted small">Setting a new password signs that user out of every device. Send them the new password yourself.</p>
+    </div>`;
+
+  app.querySelectorAll("[data-reset]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const row = btn.closest("tr");
+      if (row.nextElementSibling?.classList.contains("reset-row")) return row.nextElementSibling.remove();
+      const user = users.find((u) => u.id === Number(btn.dataset.reset));
+      const formRow = document.createElement("tr");
+      formRow.className = "reset-row";
+      formRow.innerHTML = `<td colspan="6">
+        <form class="reset-form">
+          <label for="pw-${user.id}">New password for ${esc(user.email)}</label>
+          <div class="row">
+            <input id="pw-${user.id}" name="password" minlength="8" maxlength="200" required value="${randomPassword()}" autocomplete="off">
+            <div class="actions" style="margin:0;flex:0 0 auto">
+              <button type="submit">Save</button>
+              <button type="button" class="secondary" data-copy>Copy</button>
+            </div>
+          </div>
+          <p class="error"></p>
+        </form></td>`;
+      row.after(formRow);
+      const form = formRow.querySelector("form");
+      const input = form.querySelector("input");
+      input.select();
+      form.querySelector("[data-copy]").onclick = () => copy(input.value, "Password copied");
+      onSubmit(form, async (f) => {
+        if (!confirm(`Set a new password for ${user.email}? They will be signed out everywhere.`)) return;
+        await api(`/api/admin/users/${user.id}/password`, { method: "POST", body: { password: f.password } });
+        formRow.innerHTML = `<td colspan="6"><span class="pill ok">Password updated</span>
+          New password for ${esc(user.email)}: <span class="code sm">${esc(f.password)}</span></td>`;
+        toast("Password updated");
+      });
+    }),
+  );
 }
 
 function eventForm(e = {}, { participantsLocked = false } = {}) {
@@ -502,6 +576,7 @@ async function render() {
     if (!me) return viewAuth("login");
     if (hash === "/") return await viewDashboard();
     if (hash === "/new") return viewNew();
+    if (hash === "/admin/users") return await viewAdminUsers();
     if ((m = hash.match(/^\/event\/(\d+)\/edit$/))) return await viewEdit(Number(m[1]));
     if ((m = hash.match(/^\/event\/(\d+)$/))) return await viewEvent(Number(m[1]));
     go("#/");

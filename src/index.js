@@ -395,6 +395,42 @@ async function adminEvents(env) {
   });
 }
 
+async function adminUsers(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT u.id, u.email, u.created_at,
+       (SELECT COUNT(*) FROM events e WHERE e.owner_id = u.id) AS owned_count,
+       (SELECT COUNT(*) FROM memberships m WHERE m.user_id = u.id) AS joined_count,
+       (SELECT COUNT(*) FROM participants p WHERE p.claimed_by = u.id) AS drawn_count
+     FROM users u ORDER BY u.created_at DESC, u.id DESC`,
+  ).all();
+  return json({
+    users: results.map((u) => ({
+      id: u.id,
+      email: u.email,
+      createdAt: u.created_at,
+      isAdmin: isAdmin(env, u),
+      ownedCount: u.owned_count,
+      joinedCount: u.joined_count,
+      drawnCount: u.drawn_count,
+    })),
+  });
+}
+
+async function adminSetPassword(request, env, id) {
+  const input = await body(request);
+  const password = typeof input.password === "string" ? input.password : "";
+  if (password.length < 8) throw new HttpError(400, "Password must be at least 8 characters.");
+  if (password.length > 200) throw new HttpError(400, "Password is too long.");
+  const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
+  if (!user) throw new HttpError(404, "User not found.");
+  // New password, and sign the user out everywhere.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), id),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+  ]);
+  return json({ ok: true });
+}
+
 // ---------- router ----------
 
 async function route(request, env) {
@@ -427,6 +463,12 @@ async function route(request, env) {
   if (path === "/api/admin/events" && method === "GET") {
     if (!isAdmin(env, user)) throw new HttpError(403, "Admins only.");
     return adminEvents(env);
+  }
+  if (path.startsWith("/api/admin/")) {
+    if (!isAdmin(env, user)) throw new HttpError(403, "Admins only.");
+    if (path === "/api/admin/users" && method === "GET") return adminUsers(env);
+    const pm = path.match(/^\/api\/admin\/users\/(\d+)\/password$/);
+    if (pm && method === "POST") return adminSetPassword(request, env, Number(pm[1]));
   }
 
   const m = path.match(/^\/api\/events\/(\d+)(?:\/(claim|reset|leave))?$/);
