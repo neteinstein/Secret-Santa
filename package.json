@@ -1,0 +1,16 @@
+{
+  "name": "secret-santa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test test/*.test.js",
+    "db:migrate:local": "wrangler d1 migrations apply secret-santa --local",
+    "db:migrate:remote": "wrangler d1 migrations apply secret-santa --remote",
+    "deploy": "wrangler d1 migrations apply secret-santa --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
